@@ -74,12 +74,12 @@ fun DashboardScreen(
                     TextButton(onClick = { viewModel.refreshAll() }) { Text("刷新") }
                 }
                 Text(
-                    text = if (uiState.todayDone.done) {
-                        "今日已完成（签到：${uiState.todayDone.signStatus} / 分享：${uiState.todayDone.shareStatus}）"
-                    } else {
-                        "今日待执行"
+                    text = when {
+                        uiState.todayDone.done -> "今日已完成（签到：${uiState.todayDone.signStatus} / 分享：${uiState.todayDone.shareStatus}）"
+                        uiState.todayShareDone -> "今日已分享，签到未完成"
+                        else -> "今日待执行"
                     },
-                    color = if (uiState.todayDone.done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                    color = if (uiState.todayDone.done || uiState.todayShareDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
                     fontWeight = FontWeight.SemiBold
                 )
                 val shizukuText = when {
@@ -100,10 +100,16 @@ fun DashboardScreen(
                     ShareMode.SMART_OCR_FIRST -> "智能模式（OCR 优先 + 标定兜底）"
                     ShareMode.OCR_ONLY -> "纯离线 OCR 模式"
                     ShareMode.CALIBRATED_ONLY -> "纯 4 点标定模式"
+                    ShareMode.LINK_BROWSER -> "链接浏览器分享"
                     ShareMode.SIGN_ONLY -> "仅签到模式"
                 }
                 val calBadge = if (uiState.calibrationProfile?.isComplete() == true) "已标定 4/4" else "未标定"
-                Text("分享策略：$shareLabel · $calBadge", style = MaterialTheme.typography.bodySmall)
+                val shareSummary = when (uiState.config.shareMode) {
+                    ShareMode.SMART_OCR_FIRST, ShareMode.OCR_ONLY, ShareMode.CALIBRATED_ONLY -> "$shareLabel · $calBadge"
+                    ShareMode.LINK_BROWSER -> "$shareLabel · 无需标定"
+                    ShareMode.SIGN_ONLY -> shareLabel
+                }
+                Text("分享策略：$shareSummary", style = MaterialTheme.typography.bodySmall)
             }
         }
 
@@ -152,6 +158,27 @@ fun DashboardScreen(
                     ) {
                         Text("微信 4 点标定")
                     }
+                }
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !uiState.isRunning &&
+                        !uiState.todayShareDone &&
+                        uiState.config.shareMode != ShareMode.SIGN_ONLY,
+                    onClick = {
+                        viewModel.runWorkflowNow(
+                            forceRun = false,
+                            signOnlyOverride = false,
+                            shareOnlyOverride = true
+                        )
+                    }
+                ) {
+                    Text(
+                        when {
+                            uiState.todayShareDone -> "今日已分享"
+                            uiState.config.shareMode == ShareMode.SIGN_ONLY -> "单独分享（请先配置分享方式）"
+                            else -> "单独分享"
+                        }
+                    )
                 }
             }
         }

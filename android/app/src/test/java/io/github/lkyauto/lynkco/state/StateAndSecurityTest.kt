@@ -52,7 +52,8 @@ class StateAndSecurityTest {
             barkKey = "BarkSecretKeyXYZ99",
             feishuWebhook = "https://open.feishu.cn/open-apis/bot/v2/hook/secret-feishu-123",
             dingtalkWebhook = "https://oapi.dingtalk.com/robot/send?access_token=dingsecret888",
-            wecomWebhook = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wecomsecret777"
+            wecomWebhook = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wecomsecret777",
+            shareMode = ShareMode.LINK_BROWSER
         )
 
         store.save(original)
@@ -97,6 +98,23 @@ class StateAndSecurityTest {
         doneStore.recordSuccess(today, "run_full", signStatus = "already_signed", shareStatus = "shared")
         assertTrue(doneStore.isDoneToday(today, requireShare = true).done)
         assertFalse(doneStore.isDoneToday(today.plusDays(1), requireShare = false).done)
+    }
+
+    @Test
+    fun shareOnlyDoneMergesWithoutRequiringOrOverwritingSignState() {
+        val doneStore = DailyDoneStore(File(tempFolder.root, "share_only_done.json"))
+        val today = LocalDate.of(2026, 12, 13)
+
+        doneStore.recordShareSuccess(today, "share_run")
+        assertTrue(doneStore.isShareDoneToday(today))
+        assertFalse(doneStore.isDoneToday(today, requireShare = false).done)
+        assertFalse(doneStore.isDoneToday(today, requireShare = true).done)
+
+        doneStore.recordSuccess(today, "sign_run", signStatus = "signed", shareStatus = "skipped")
+        val merged = doneStore.isDoneToday(today, requireShare = true)
+        assertEquals("signed", merged.signStatus)
+        assertEquals("shared", merged.shareStatus)
+        assertTrue(merged.done)
     }
 
     @Test

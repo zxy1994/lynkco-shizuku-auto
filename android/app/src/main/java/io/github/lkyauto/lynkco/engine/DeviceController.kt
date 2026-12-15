@@ -55,6 +55,32 @@ open class DeviceController(
         return if (size.first > 0 && size.second > 0) size else (1080 to 2400)
     }
 
+    open suspend fun readClipboardSnapshot(): String {
+        val dumpsysResult = shell.exec("dumpsys clipboard", 5_000L)
+        val commandResult = shell.exec("cmd clipboard get", 5_000L)
+        val snapshots = listOf(dumpsysResult, commandResult)
+            .filter { it.isSuccess }
+            .map { it.stdout }
+            .filter { it.isNotBlank() }
+        if (snapshots.isEmpty()) {
+            throw IllegalStateException(
+                "无法通过 Shizuku 读取剪贴板: ${listOf(dumpsysResult, commandResult).joinToString("; ") { it.combinedOutput }}"
+            )
+        }
+        return snapshots.joinToString("\n")
+    }
+
+    open suspend fun openUrlInBrowser(url: String) {
+        require(url.none { it == '\n' || it == '\r' || it == '\u0000' }) { "URL 包含非法控制字符" }
+        val result = shell.exec(
+            "am start -a android.intent.action.VIEW -d ${shellQuote(url)}",
+            8_000L
+        )
+        if (!result.isSuccess || AM_START_FAILURE_REGEX.containsMatchIn(result.combinedOutput)) {
+            throw IllegalStateException("系统浏览器打开链接失败: ${result.combinedOutput.ifBlank { "exit=${result.exitCode}" }}")
+        }
+    }
+
     open suspend fun getForegroundComponent(): String {
         val winOut = shell.exec("dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp'", 5_000L).stdout
         val actOut = shell.exec("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'", 5_000L).stdout
@@ -162,6 +188,9 @@ open class DeviceController(
     }
 
     companion object {
+        private val AM_START_FAILURE_REGEX = Regex(
+            """(?i)(Error:|Exception|Unable to resolve|No Activity found)"""
+        )
         private val CURRENT_FOCUS_REGEX = Regex("""mCurrentFocus=Window\{[^\s]+\s+u\d+\s+([^\s/}]+/[^\s}]+)\}""")
         private val FOCUSED_APP_REGEX = Regex("""mFocusedApp=ActivityRecord\{[^\s]+\s+u\d+\s+([^\s/}]+/[^\s}]+)""")
         private val RESUMED_ACTIVITY_REGEX = Regex("""(?:topResumedActivity|mResumedActivity)=ActivityRecord\{[^\s]+\s+u\d+\s+([^\s/}]+/[^\s}]+)""")
@@ -229,6 +258,9 @@ open class DeviceController(
             }
             return false
         }
+
+        internal fun shellQuote(value: String): String =
+            "'" + value.replace("'", "'\\''") + "'"
 
         fun parseForegroundComponentFromDumpsys(activitiesOut: String, windowsOut: String): String {
             CURRENT_FOCUS_REGEX.find(windowsOut)?.groupValues?.getOrNull(1)?.let { comp ->

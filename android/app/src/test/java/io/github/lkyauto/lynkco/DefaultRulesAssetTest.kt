@@ -15,5 +15,7 @@ class DefaultRulesAssetTest {
         assertFalse(text.contains("ratio_tap"))
         assertTrue(text.contains("\"app_package\": \"com.lynkco.customer\""))
         assertTrue(text.contains("\"tap_share_wechat_friend\""))
+        assertTrue(text.contains("\"tap_copy_share_link_text\""))
+        assertTrue(text.contains("\"tap_copy_share_link_description\""))
     }
 }

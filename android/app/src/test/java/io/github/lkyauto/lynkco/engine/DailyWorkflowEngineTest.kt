@@ -24,6 +24,7 @@ import io.github.lkyauto.lynkco.state.UnlockMode
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -108,6 +109,12 @@ class DailyWorkflowEngineTest {
         var slept = false
         var woke = false
         val taps = mutableListOf<Pair<Int, Int>>()
+        var clipboardBefore = ""
+        var clipboardAfter = ""
+        var openedBrowserUrl: String? = null
+        var browserOpenCount = 0
+        var returnedFromBrowser = false
+        private var linkCopied = false
 
         override suspend fun checkLockStatus(): LockStatus = lockStatus
         override suspend fun wakeScreen() {
@@ -123,9 +130,19 @@ class DailyWorkflowEngineTest {
         }
 
         override suspend fun startApp(packageName: String) {
-            if (packageName == "com.lynkco.customer" && screenState == "wechat") {
+            if (packageName == "com.lynkco.customer" && (screenState == "wechat" || screenState == "browser")) {
+                if (screenState == "browser") returnedFromBrowser = true
                 screenState = "home"
             }
+        }
+
+        override suspend fun readClipboardSnapshot(): String =
+            if (linkCopied) clipboardAfter else clipboardBefore
+
+        override suspend fun openUrlInBrowser(url: String) {
+            openedBrowserUrl = url
+            browserOpenCount++
+            screenState = "browser"
         }
 
         override suspend fun getForegroundComponent(): String {
@@ -236,7 +253,8 @@ class DailyWorkflowEngineTest {
                     packageName = "com.lynkco.customer",
                     children = listOf(
                         UiNode(contentDesc = "分享到", packageName = "com.lynkco.customer", bounds = NodeBounds(400, 1700, 680, 1760)),
-                        UiNode(contentDesc = "微信好友", packageName = "com.lynkco.customer", clickable = true, bounds = NodeBounds(100, 1900, 260, 2060))
+                        UiNode(contentDesc = "微信好友", packageName = "com.lynkco.customer", clickable = true, bounds = NodeBounds(100, 1900, 260, 2060)),
+                        UiNode(text = "复制链接", packageName = "com.lynkco.customer", clickable = true, bounds = NodeBounds(340, 1900, 500, 2060))
                     )
                 )
             )
@@ -261,7 +279,10 @@ class DailyWorkflowEngineTest {
                     screenState = if (firstCardUnshareable && cardIndexOnFeed == 0) "post_unshareable" else "post_shareable"
                 }
                 "post_shareable" -> if (x > 900 && y > 2150) screenState = "share_sheet"
-                "share_sheet" -> if (x < 300 && y > 1850) screenState = "wechat"
+                "share_sheet" -> when {
+                    x < 300 && y > 1850 -> screenState = "wechat"
+                    x in 300..600 && y > 1850 -> linkCopied = true
+                }
             }
         }
 
@@ -382,6 +403,112 @@ class DailyWorkflowEngineTest {
         assertTrue(rec.popupsDismissed >= 1)
         assertTrue(doneStore.isDoneToday(LocalDate.of(2026, 12, 13), requireShare = true).done)
         assertFalse("Accessibility service must be released in finally", a11y.isConnected)
+    }
+
+    @Test
+    fun linkBrowserShareModeCopiesFreshLinkOpensBrowserAndRecordsDailyDone() = runTest {
+        val shell = FakeShell(shizukuAlive = true)
+        val a11y = FakeA11y()
+        val device = ScriptedWorkflowDevice(shell, a11y).apply {
+            screenState = "home"
+            clipboardBefore = "old clipboard"
+            clipboardAfter = "mClip=text=https://h5.lynkco.com/share/42?x=1&y=2"
+        }
+        val notices = mutableListOf<Pair<String, NotifyPriority>>()
+        val (engine, doneStore, _) = buildEngine(
+            shell, a11y, device,
+            AppConfig(shareMode = ShareMode.LINK_BROWSER, stepTimeoutSec = 2),
+            notices
+        )
+
+        val rec = engine.run()
+
+        assertEquals("Expected success, error=${rec.error}", "success", rec.status)
+        assertEquals("shared", rec.shareStatus)
+        assertEquals("https://h5.lynkco.com/share/42?x=1&y=2", device.openedBrowserUrl)
+        assertTrue(device.returnedFromBrowser)
+        assertTrue(doneStore.isDoneToday(LocalDate.of(2026, 12, 13), requireShare = true).done)
+        assertFalse(a11y.isConnected)
+    }
+
+    @Test
+    fun linkBrowserShareModeDoesNotReuseUnchangedClipboard() = runTest {
+        val shell = FakeShell(shizukuAlive = true)
+        val a11y = FakeA11y()
+        val oldLink = "mClip=text=https://h5.lynkco.com/share/old"
+        val device = ScriptedWorkflowDevice(shell, a11y).apply {
+            screenState = "home"
+            clipboardBefore = oldLink
+            clipboardAfter = oldLink
+        }
+        val notices = mutableListOf<Pair<String, NotifyPriority>>()
+        val (engine, doneStore, _) = buildEngine(
+            shell, a11y, device,
+            AppConfig(shareMode = ShareMode.LINK_BROWSER, stepTimeoutSec = 2),
+            notices
+        )
+
+        val rec = engine.run()
+
+        assertEquals("failed", rec.status)
+        assertNull(device.openedBrowserUrl)
+        assertFalse(doneStore.isDoneToday(LocalDate.of(2026, 12, 13), requireShare = true).done)
+    }
+
+    @Test
+    fun shareOnlyModeSkipsSignAndFullRunOnlyCompletesSignWithoutResharing() = runTest {
+        val shell = FakeShell(shizukuAlive = true)
+        val a11y = FakeA11y()
+        val device = ScriptedWorkflowDevice(shell, a11y).apply {
+            screenState = "home"
+            clipboardBefore = "old clipboard"
+            clipboardAfter = "mClip=text=https://h5.lynkco.com/share/42?x=1&y=2"
+        }
+        val notices = mutableListOf<Pair<String, NotifyPriority>>()
+        val (engine, doneStore, _) = buildEngine(
+            shell, a11y, device,
+            AppConfig(shareMode = ShareMode.LINK_BROWSER, stepTimeoutSec = 2),
+            notices
+        )
+        val today = LocalDate.of(2026, 12, 13)
+
+        val shareRec = engine.run(WorkflowRunOptions(shareOnlyOverride = true))
+
+        assertEquals("Expected share-only success, error=${shareRec.error}", "success", shareRec.status)
+        assertEquals("skipped", shareRec.signStatus)
+        assertFalse(shareRec.stateHistory.contains("DAILY_SIGN"))
+        assertEquals(1, device.browserOpenCount)
+        assertTrue(doneStore.isShareDoneToday(today))
+        assertFalse(doneStore.isDoneToday(today, requireShare = false).done)
+
+        device.screenState = "home"
+        val fullRec = engine.run()
+
+        assertEquals("Expected sign-only completion after shared, error=${fullRec.error}", "success", fullRec.status)
+        assertEquals("signed", fullRec.signStatus)
+        assertEquals("shared", fullRec.shareStatus)
+        assertEquals(1, device.browserOpenCount)
+        assertTrue(doneStore.isDoneToday(today, requireShare = true).done)
+    }
+
+    @Test
+    fun shareOnlyModeSkipsAlreadySharedDayWithoutTouchingShizuku() = runTest {
+        val shell = FakeShell(shizukuAlive = false)
+        val a11y = FakeA11y()
+        val device = ScriptedWorkflowDevice(shell, a11y)
+        val notices = mutableListOf<Pair<String, NotifyPriority>>()
+        val (engine, doneStore, _) = buildEngine(
+            shell, a11y, device,
+            AppConfig(shareMode = ShareMode.LINK_BROWSER),
+            notices
+        )
+        doneStore.recordShareSuccess(LocalDate.of(2026, 12, 13), "previous_share")
+
+        val rec = engine.run(WorkflowRunOptions(shareOnlyOverride = true))
+
+        assertEquals("skipped", rec.status)
+        assertTrue(shell.commands.isEmpty())
+        assertFalse(device.woke)
     }
 
     @Test

@@ -6,6 +6,7 @@ import io.github.lkyauto.lynkco.calibration.CalibrationStore
 import io.github.lkyauto.lynkco.calibration.WeChatCalibrationSession
 import io.github.lkyauto.lynkco.engine.DailyWorkflowEngine
 import io.github.lkyauto.lynkco.engine.DeviceController
+import io.github.lkyauto.lynkco.engine.LinkBrowserShareExecutor
 import io.github.lkyauto.lynkco.engine.UnlockController
 import io.github.lkyauto.lynkco.engine.WeChatShareExecutor
 import io.github.lkyauto.lynkco.notify.AndroidLocalNotifier
@@ -81,6 +82,10 @@ class AppContainer(context: Context) {
         calibrationStore = calibrationStore
     )
 
+    val linkBrowserShareExecutor = LinkBrowserShareExecutor(
+        device = deviceController
+    )
+
     val localNotifier = AndroidLocalNotifier(appContext)
 
     val notificationDispatcher = NotificationDispatcher(
@@ -108,6 +113,7 @@ class AppContainer(context: Context) {
             dailyDoneStore = dailyDoneStore,
             runArchiveStore = runArchiveStore,
             notificationDispatcher = notificationDispatcher,
+            linkBrowserShareExecutor = linkBrowserShareExecutor,
             onStageProgress = onStageProgress,
             executionMutex = workflowMutex,
             ocrEngine = ocrEngine

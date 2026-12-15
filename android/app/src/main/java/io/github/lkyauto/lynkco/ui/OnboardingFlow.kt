@@ -322,12 +322,13 @@ fun OnboardingFlow(
                         }
 
                         Spacer(Modifier.height(4.dp))
-                        Text("微信分享模式（双引擎互为兜底）", fontWeight = FontWeight.SemiBold)
+                        Text("分享模式", fontWeight = FontWeight.SemiBold)
                         listOf(
-                            ShareMode.SMART_OCR_FIRST to "智能模式（推荐）：离线中文 OCR 优先 + 已标定坐标兜底",
+                            ShareMode.SMART_OCR_FIRST to "智能模式：离线中文 OCR 优先 + 已标定坐标兜底",
                             ShareMode.OCR_ONLY to "纯 OCR 模式（零标定，不触碰坐标）",
                             ShareMode.CALIBRATED_ONLY to "纯 4 点标定坐标模式",
-                            ShareMode.SIGN_ONLY to "仅签到模式（跳过微信分享）"
+                            ShareMode.LINK_BROWSER to "链接浏览器分享（复制链接后打开网页，无需微信）",
+                            ShareMode.SIGN_ONLY to "仅签到模式（跳过分享）"
                         ).forEach { (mode, label) ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(
@@ -338,7 +339,14 @@ fun OnboardingFlow(
                             }
                         }
 
-                        if (cfg.shareMode != ShareMode.SIGN_ONLY) {
+                        if (cfg.shareMode == ShareMode.LINK_BROWSER) {
+                            Text(
+                                "复制链接后优先点击系统“在浏览器中打开”预览，无法识别时再读取并校验链接；失败会安全中止。",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+
+                        if (cfg.shareMode != ShareMode.SIGN_ONLY && cfg.shareMode != ShareMode.LINK_BROWSER) {
                             OutlinedTextField(
                                 value = targetChat,
                                 onValueChange = { v -> targetChat = v },
@@ -380,7 +388,7 @@ fun OnboardingFlow(
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("第 4 步 · 一键试跑验收", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            "点击下方按钮立即试跑一次，实时观察领克签到与微信分享闭环。也可先完成向导稍后在主页执行。",
+                            "点击下方按钮立即试跑一次，实时观察领克签到与分享闭环。也可先完成向导稍后在主页执行。",
                             style = MaterialTheme.typography.bodySmall
                         )
                         if (uiState.isRunning) {

@@ -266,14 +266,15 @@ fun SettingsScreen(
             }
         }
 
-        // WeChat dual-engine share settings
+        // Share strategy settings
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("微信双引擎分享策略", fontWeight = FontWeight.Bold)
+                Text("分享策略", fontWeight = FontWeight.Bold)
                 listOf(
                     ShareMode.SMART_OCR_FIRST to "智能模式（离线 OCR 优先 + 标定兜底）",
                     ShareMode.OCR_ONLY to "纯离线 OCR 模式",
                     ShareMode.CALIBRATED_ONLY to "纯 4 点标定坐标模式",
+                    ShareMode.LINK_BROWSER to "链接浏览器分享（复制链接后打开网页）",
                     ShareMode.SIGN_ONLY to "仅签到模式（不分享）"
                 ).forEach { (mode, label) ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -284,19 +285,27 @@ fun SettingsScreen(
                         Text(label, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                OutlinedTextField(
-                    value = chatStr,
-                    onValueChange = { v -> chatStr = v },
-                    label = { Text("目标聊天名称") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = cfg.allowStep1CalibratedFallback,
-                        onCheckedChange = { v -> viewModel.updateConfig { it.copy(allowStep1CalibratedFallback = v) } }
+                if (cfg.shareMode == ShareMode.LINK_BROWSER) {
+                    Text(
+                        "复制链接后优先点击系统“在浏览器中打开”预览；无法识别时再通过 Shizuku 读取并校验领克链接，失败会安全中止。",
+                        style = MaterialTheme.typography.bodySmall
                     )
-                    Text("我已置顶目标聊天，允许步骤 1 在 OCR 漏字时回退标定点 1", style = MaterialTheme.typography.bodySmall)
+                }
+                if (cfg.shareMode != ShareMode.SIGN_ONLY && cfg.shareMode != ShareMode.LINK_BROWSER) {
+                    OutlinedTextField(
+                        value = chatStr,
+                        onValueChange = { v -> chatStr = v },
+                        label = { Text("目标聊天名称") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = cfg.allowStep1CalibratedFallback,
+                            onCheckedChange = { v -> viewModel.updateConfig { it.copy(allowStep1CalibratedFallback = v) } }
+                        )
+                        Text("我已置顶目标聊天，允许步骤 1 在 OCR 漏字时回退标定点 1", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }

@@ -20,6 +20,7 @@ enum class ShareMode {
     SMART_OCR_FIRST,
     OCR_ONLY,
     CALIBRATED_ONLY,
+    LINK_BROWSER,
     SIGN_ONLY
 }
 

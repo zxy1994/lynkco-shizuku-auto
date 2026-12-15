@@ -29,7 +29,8 @@ data class WorkflowRunOptions(
     val signOnlyOverride: Boolean = false,
     val sendNotifications: Boolean = true,
     val triggeredByAlarm: Boolean = false,
-    val isRetryRun: Boolean = false
+    val isRetryRun: Boolean = false,
+    val shareOnlyOverride: Boolean = false
 )
 
 class DailyWorkflowEngine(
@@ -45,6 +46,7 @@ class DailyWorkflowEngine(
     private val clockDate: () -> LocalDate = { LocalDate.now() },
     private val nowIso: () -> String = { OffsetDateTime.now().toString() },
     private val delayFn: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    private val linkBrowserShareExecutor: LinkBrowserShareExecutor = LinkBrowserShareExecutor(device, delayFn),
     private val onStageProgress: (String) -> Unit = {},
     private val executionMutex: Mutex = Mutex(),
     private val ocrEngine: OcrEngine? = null,
@@ -70,7 +72,9 @@ class DailyWorkflowEngine(
 
     private suspend fun runLocked(options: WorkflowRunOptions): RunRecord {
         val config = configStore.load()
-        val effectiveSignOnly = options.signOnlyOverride || config.shareMode == ShareMode.SIGN_ONLY
+        val effectiveShareOnly = options.shareOnlyOverride
+        val effectiveSignOnly = !effectiveShareOnly &&
+            (options.signOnlyOverride || config.shareMode == ShareMode.SIGN_ONLY)
         val today = clockDate()
         val runId = "run_${today}_${System.currentTimeMillis()}"
         val startedAt = nowIso()
@@ -93,34 +97,77 @@ class DailyWorkflowEngine(
         enterState("INIT")
         enterState("PRECHECK")
 
+        if (effectiveShareOnly && config.shareMode == ShareMode.SIGN_ONLY) {
+            val err = "当前为仅签到模式，请先在设置中选择一种分享方式"
+            log(err)
+            val failedRecord = RunRecord(
+                runId = runId,
+                startedAtIso = startedAt,
+                status = "failed",
+                stateHistory = states,
+                error = err,
+                logLines = logs
+            )
+            runArchiveStore.saveRecord(failedRecord)
+            return failedRecord
+        }
+
         // 1. Daily idempotency check (zero Shizuku/screen wake when already done)
         if (!options.forceRun) {
-            val doneCheck = dailyDoneStore.isDoneToday(today, requireShare = !effectiveSignOnly)
-            if (doneCheck.done) {
-                log("今日 ($today) 已完成签到与分享（runId=${doneCheck.runId}），跳过执行")
+            if (effectiveShareOnly && dailyDoneStore.isShareDoneToday(today)) {
+                log("今日 ($today) 已完成分享，单独分享跳过")
                 val skippedRecord = RunRecord(
                     runId = runId,
                     startedAtIso = startedAt,
                     status = "skipped",
                     stateHistory = states,
-                    signStatus = doneCheck.signStatus,
-                    signDetail = "当日防重锁生效，跳过重复执行",
-                    shareStatus = doneCheck.shareStatus,
-                    shareDetail = "当日防重锁生效，跳过重复执行",
+                    signStatus = "skipped",
+                    signDetail = "单独分享模式，未执行签到",
+                    shareStatus = "shared",
+                    shareDetail = "今日已分享，跳过重复执行",
                     logLines = logs
                 )
                 runArchiveStore.saveRecord(skippedRecord)
                 if (config.notifyOnSkip && options.sendNotifications) {
                     notificationDispatcher.dispatch(
                         config = config,
-                        title = "领克每日任务已跳过",
-                        body = "今日（$today）任务已完成，无需重复亮屏执行。",
+                        title = "领克今日已分享",
+                        body = "今日（$today）分享已完成，无需重复执行。",
                         priority = NotifyPriority.NORMAL
                     )
                 }
                 return skippedRecord
             }
+            if (!effectiveShareOnly) {
+                val doneCheck = dailyDoneStore.isDoneToday(today, requireShare = !effectiveSignOnly)
+                if (doneCheck.done) {
+                    log("今日 ($today) 已完成签到与分享（runId=${doneCheck.runId}），跳过执行")
+                    val skippedRecord = RunRecord(
+                        runId = runId,
+                        startedAtIso = startedAt,
+                        status = "skipped",
+                        stateHistory = states,
+                        signStatus = doneCheck.signStatus,
+                        signDetail = "当日防重锁生效，跳过重复执行",
+                        shareStatus = doneCheck.shareStatus,
+                        shareDetail = "当日防重锁生效，跳过重复执行",
+                        logLines = logs
+                    )
+                    runArchiveStore.saveRecord(skippedRecord)
+                    if (config.notifyOnSkip && options.sendNotifications) {
+                        notificationDispatcher.dispatch(
+                            config = config,
+                            title = "领克每日任务已跳过",
+                            body = "今日（$today）任务已完成，无需重复亮屏执行。",
+                            priority = NotifyPriority.NORMAL
+                        )
+                    }
+                    return skippedRecord
+                }
+            }
         }
+        val skipShareBecauseDone = !options.forceRun && !effectiveShareOnly &&
+            dailyDoneStore.isShareDoneToday(today)
 
         // 2. Shizuku liveness precheck before touching screen (wait briefly for async cold-start binder delivery)
         if (!awaitShizukuReady(::log)) {
@@ -155,10 +202,18 @@ class DailyWorkflowEngine(
         var unlockOutcome: UnlockOutcome? = null
         var a11ySession: AccessibilitySession? = null
         var status = "failed"
-        var signStatus = ""
-        var signDetail = ""
-        var shareStatus = if (effectiveSignOnly) "skipped" else ""
-        var shareDetail = if (effectiveSignOnly) "仅签到模式已跳过" else ""
+        var signStatus = if (effectiveShareOnly) "skipped" else ""
+        var signDetail = if (effectiveShareOnly) "单独分享模式，未执行签到" else ""
+        var shareStatus = when {
+            effectiveSignOnly -> "skipped"
+            skipShareBecauseDone -> "shared"
+            else -> ""
+        }
+        var shareDetail = when {
+            effectiveSignOnly -> "仅签到模式已跳过"
+            skipShareBecauseDone -> "今日已完成单独分享，跳过重复分享"
+            else -> ""
+        }
         var popupsDismissed = 0
         var coPoints = ""
         var energy = ""
@@ -186,25 +241,31 @@ class DailyWorkflowEngine(
             popupsDismissed += interceptor.intercept(runDir, "CLEAR_POPUPS", log = ::log)
 
             // 7. DAILY_SIGN
-            enterState("DAILY_SIGN")
-            val signMetrics = executeDailySign(
-                rulesDoc = rulesDoc,
-                interceptor = interceptor,
-                runDir = runDir,
-                stepTimeoutSec = config.stepTimeoutSec,
-                onPopupDismissed = { popupsDismissed += it },
-                log = ::log
-            )
-            signStatus = signMetrics.signStatus
-            signDetail = signMetrics.signDetail
-            if (signMetrics.coPoints.isNotBlank()) coPoints = signMetrics.coPoints
-            if (signMetrics.energy.isNotBlank()) energy = signMetrics.energy
+            if (effectiveShareOnly) {
+                log("单独分享模式，跳过签到")
+            } else {
+                enterState("DAILY_SIGN")
+                val signMetrics = executeDailySign(
+                    rulesDoc = rulesDoc,
+                    interceptor = interceptor,
+                    runDir = runDir,
+                    stepTimeoutSec = config.stepTimeoutSec,
+                    onPopupDismissed = { popupsDismissed += it },
+                    log = ::log
+                )
+                signStatus = signMetrics.signStatus
+                signDetail = signMetrics.signDetail
+                if (signMetrics.coPoints.isNotBlank()) coPoints = signMetrics.coPoints
+                if (signMetrics.energy.isNotBlank()) energy = signMetrics.energy
+            }
 
             // 8. POST_SHARE
             enterState("POST_SHARE")
             if (effectiveSignOnly) {
                 shareStatus = "skipped"
                 shareDetail = "仅签到模式已跳过分享"
+                log(shareDetail)
+            } else if (skipShareBecauseDone) {
                 log(shareDetail)
             } else {
                 val shareOutcome = executePostShare(
@@ -221,12 +282,12 @@ class DailyWorkflowEngine(
                     log = ::log
                 )
                 if (!shareOutcome.ok) {
-                    shareOutcome.engineTrace.forEach { log("微信执行轨迹: $it") }
+                    shareOutcome.engineTrace.forEach { log("分享执行轨迹: $it") }
                     shareStatus = "failed"
                     shareDetail = shareOutcome.detail
-                    throw IllegalStateException("微信分享失败: ${shareOutcome.detail}")
+                    throw IllegalStateException("帖子分享失败: ${shareOutcome.detail}")
                 }
-                shareOutcome.engineTrace.forEach { log("微信执行轨迹: $it") }
+                shareOutcome.engineTrace.forEach { log("分享执行轨迹: $it") }
                 shareStatus = "shared"
                 shareDetail = shareOutcome.detail
             }
@@ -260,7 +321,11 @@ class DailyWorkflowEngine(
             }.onFailure { log("自动息屏失败: ${it.message}") }
 
             if (status == "success") {
-                dailyDoneStore.recordSuccess(today, runId, signStatus, shareStatus)
+                if (effectiveShareOnly) {
+                    dailyDoneStore.recordShareSuccess(today, runId)
+                } else {
+                    dailyDoneStore.recordSuccess(today, runId, signStatus, shareStatus)
+                }
             }
 
             val record = RunRecord(
@@ -286,10 +351,11 @@ class DailyWorkflowEngine(
             if (options.sendNotifications) {
                 enterState("NOTIFY")
                 val priority = if (status == "success") NotifyPriority.NORMAL else NotifyPriority.HIGH_ALERT
-                val title = if (status == "success") {
-                    "领克每日任务完成（$today）"
-                } else {
-                    "领克每日任务失败（$today）"
+                val title = when {
+                    status == "success" && effectiveShareOnly -> "领克单独分享完成（$today）"
+                    status == "success" -> "领克每日任务完成（$today）"
+                    effectiveShareOnly -> "领克单独分享失败（$today）"
+                    else -> "领克每日任务失败（$today）"
                 }
                 val body = buildNotificationSummary(record, failureIsUnlockOrShizuku)
                 runCatching { notificationDispatcher.dispatch(config, title, body, priority) }
@@ -529,8 +595,6 @@ class DailyWorkflowEngine(
             ?: throw IllegalStateException("规则缺少 open_post 帖子卡片步骤")
         val openShareSteps = rulesDoc.steps["open_share"].orEmpty()
         val completeShareSteps = rulesDoc.steps["complete_share"].orEmpty()
-        val tapWeChatFriendRule = completeShareSteps.firstOrNull()
-            ?: throw IllegalStateException("规则缺少 tap_share_wechat_friend 步骤")
 
         // Leave sign page back to main tab bar
         var tabHit: MatchedNode? = null
@@ -629,7 +693,52 @@ class DailyWorkflowEngine(
             throw IllegalStateException("连续切换 $maxAttempts 张帖子卡片均未找到分享按钮")
         }
 
+        if (config.shareMode == ShareMode.LINK_BROWSER) {
+            val clipboardBaseline = linkBrowserShareExecutor.captureClipboardBaseline()
+            val copyRules = rulesDoc.steps["copy_link_share"]
+                ?.takeIf { it.isNotEmpty() }
+                ?: listOf(
+                    SelectorRule(name = "copy_link_text_fallback", text = "复制链接"),
+                    SelectorRule(name = "copy_link_desc_fallback", description = "复制链接")
+                )
+            var copyLinkHit: MatchedNode? = null
+            for ((index, rule) in copyRules.withIndex()) {
+                val timeoutSec = if (index == copyRules.lastIndex) config.stepTimeoutSec else 2
+                copyLinkHit = findRuleWithRetries(
+                    rule,
+                    interceptor,
+                    runDir,
+                    "LINK_BROWSER_SHARE",
+                    timeoutSec,
+                    onPopupDismissed,
+                    log
+                )
+                if (copyLinkHit != null) break
+            }
+            if (copyLinkHit == null) {
+                onDump("missing_copy_link_btn")
+                throw IllegalStateException("分享面板未找到「复制链接」按钮")
+            }
+            device.tap(copyLinkHit.node.bounds.centerX, copyLinkHit.node.bounds.centerY)
+            log("已点击「复制链接」，开始校验并打开分享网页")
+            delayFn(1_000L)
+            val outcome = linkBrowserShareExecutor.execute(
+                clipboardBaseline = clipboardBaseline,
+                onStepFailureDump = onDump
+            )
+            if (!outcome.ok) {
+                throw IllegalStateException("链接浏览器分享失败: ${outcome.detail}")
+            }
+            return WeChatShareOutcome(
+                ok = true,
+                detail = outcome.detail,
+                engineTrace = listOf("link_browser:copied_validated_and_opened")
+            )
+        }
+
         // Tap "微信好友" in share sheet
+        val tapWeChatFriendRule = completeShareSteps.firstOrNull()
+            ?: throw IllegalStateException("规则缺少 tap_share_wechat_friend 步骤")
         val weChatBtn = findRuleWithRetries(
             tapWeChatFriendRule,
             interceptor,
@@ -763,8 +872,12 @@ class DailyWorkflowEngine(
     private fun buildNotificationSummary(record: RunRecord, isUnlockOrShizuku: Boolean): String {
         val lines = mutableListOf<String>()
         if (record.status == "success") {
-            lines += "签到：${if (record.signStatus == "already_signed") "今日已签到" else "签到成功"}"
-            lines += "分享：${if (record.shareStatus == "skipped") "已跳过（仅签到模式）" else "微信分享完成"}"
+            lines += "签到：${when (record.signStatus) {
+                "already_signed" -> "今日已签到"
+                "skipped" -> "未执行（单独分享）"
+                else -> "签到成功"
+            }}"
+            lines += "分享：${if (record.shareStatus == "skipped") "已跳过（仅签到模式）" else "帖子分享完成"}"
             if (record.coPoints.isNotBlank()) lines += "Co 积分：${record.coPoints}"
             if (record.energy.isNotBlank()) lines += "能量体：${record.energy}"
             if (record.popupsDismissed > 0) lines += "弹窗清障：${record.popupsDismissed} 次"

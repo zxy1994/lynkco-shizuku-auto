@@ -46,6 +46,7 @@ import java.time.format.DateTimeFormatter
 data class UiState(
     val config: AppConfig = AppConfig(),
     val todayDone: DailyDoneCheck = DailyDoneCheck(false, LocalDate.now().toString()),
+    val todayShareDone: Boolean = false,
     val shizukuInstalled: Boolean = false,
     val shizukuRunning: Boolean = false,
     val shizukuGranted: Boolean = false,
@@ -88,7 +89,9 @@ class MainViewModel(
             val ctx = container.appContext
             val cfg = container.configStore.load()
             val requireShare = cfg.shareMode != ShareMode.SIGN_ONLY
-            val todayCheck = container.dailyDoneStore.isDoneToday(LocalDate.now(), requireShare)
+            val today = LocalDate.now()
+            val todayCheck = container.dailyDoneStore.isDoneToday(today, requireShare)
+            val todayShareDone = container.dailyDoneStore.isShareDoneToday(today)
             val recent = container.runArchiveStore.listRecent()
             val cal = container.calibrationStore.load()
             val rulesRaw = container.rulesRepository.readActiveRawJson()
@@ -130,6 +133,7 @@ class MainViewModel(
                 it.copy(
                     config = cfg,
                     todayDone = todayCheck,
+                    todayShareDone = todayShareDone,
                     shizukuInstalled = shizukuInstalled,
                     shizukuRunning = shizukuRunning,
                     shizukuGranted = shizukuGranted,
@@ -258,7 +262,11 @@ class MainViewModel(
         }
     }
 
-    fun runWorkflowNow(forceRun: Boolean = false, signOnlyOverride: Boolean = false) {
+    fun runWorkflowNow(
+        forceRun: Boolean = false,
+        signOnlyOverride: Boolean = false,
+        shareOnlyOverride: Boolean = false
+    ) {
         if (_state.value.isRunning) {
             setBanner("已有任务正在运行，请等待完成")
             return
@@ -274,12 +282,17 @@ class MainViewModel(
                         forceRun = forceRun,
                         signOnlyOverride = signOnlyOverride,
                         sendNotifications = true,
-                        triggeredByAlarm = false
+                        triggeredByAlarm = false,
+                        shareOnlyOverride = shareOnlyOverride
                     )
                 )
                 val summary = when (record.status) {
-                    "success" -> "执行成功：签到(${record.signStatus}) / 分享(${record.shareStatus})"
-                    "skipped" -> "今日已完成，已按当日锁跳过"
+                    "success" -> if (shareOnlyOverride) {
+                        "单独分享成功"
+                    } else {
+                        "执行成功：签到(${record.signStatus}) / 分享(${record.shareStatus})"
+                    }
+                    "skipped" -> if (shareOnlyOverride) "今日已分享，已按当日锁跳过" else "今日已完成，已按当日锁跳过"
                     else -> "执行失败：${record.error}"
                 }
                 _state.update { it.copy(lastRunResult = record, statusBanner = summary) }

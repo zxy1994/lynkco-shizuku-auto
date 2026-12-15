@@ -218,6 +218,20 @@
         "wait_after_sec": 2.5
       }
     ],
+    "copy_link_share": [
+      {
+        "name": "tap_copy_share_link_text",
+        "text": "复制链接",
+        "clickable_only": false,
+        "wait_after_sec": 1.0
+      },
+      {
+        "name": "tap_copy_share_link_description",
+        "description": "复制链接",
+        "clickable_only": false,
+        "wait_after_sec": 1.0
+      }
+    ],
     "share_success_markers": []
   }
 }
