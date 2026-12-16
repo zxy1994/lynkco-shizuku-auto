@@ -30,7 +30,7 @@ class LinkBrowserShareExecutor(
             device.startApp(LYNKCO_PACKAGE)
             return LinkBrowserShareOutcome(
                 ok = true,
-                detail = "已点击系统链接预览打开领克分享网页，等待页面加载后返回"
+                detail = "已点击系统链接预览并确认浏览器进入前台，等待页面加载后返回"
             )
         }
 
@@ -84,17 +84,37 @@ class LinkBrowserShareExecutor(
                 .mapNotNull { SelectorEngine.matchRule(roots, it) }
                 .firstOrNull { it.node.packageName != LYNKCO_PACKAGE }
             if (hit != null) {
-                device.tap(hit.node.bounds.centerX, hit.node.bounds.centerY)
-                delayFn(800L)
-                return true
+                val x = hit.node.bounds.centerX
+                val y = hit.node.bounds.centerY
+                if (device.performAccessibilityClick(x, y) && awaitBrowserForeground()) {
+                    return true
+                }
+                device.tap(x, y)
+                if (awaitBrowserForeground()) return true
+                return false
             }
             if (attempt < 2) delayFn(pollIntervalMs)
         }
         return false
     }
 
+    private suspend fun awaitBrowserForeground(): Boolean {
+        for (attempt in 0 until 8) {
+            val pkg = runCatching { device.getForegroundPackage() }.getOrDefault("")
+            if (pkg.isNotBlank() && pkg !in NON_BROWSER_PACKAGES) return true
+            if (attempt < 7) delayFn(300L)
+        }
+        return false
+    }
+
     companion object {
         const val LYNKCO_PACKAGE = "com.lynkco.customer"
+        private val NON_BROWSER_PACKAGES = setOf(
+            LYNKCO_PACKAGE,
+            "io.github.lkyauto.lynkco",
+            "com.android.systemui",
+            "com.xiaomi.aicr"
+        )
         private val DEFAULT_OPEN_LINK_RULES = listOf(
             SelectorRule(name = "open_in_any_browser", textRegex = "^在.+浏览器中打开$"),
             SelectorRule(name = "open_link_systemui", text = "打开链接", requiredPackage = "com.android.systemui"),

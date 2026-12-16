@@ -9,6 +9,7 @@ interface AccessibilityBackend {
     suspend fun dispatchTap(x: Int, y: Int): Boolean
     suspend fun dispatchSwipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean
     fun performBack(): Boolean
+    fun performClick(x: Int, y: Int): Boolean = false
 }
 
 data class AccessibilitySession(

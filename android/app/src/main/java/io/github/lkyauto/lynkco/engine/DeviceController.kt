@@ -121,6 +121,8 @@ open class DeviceController(
         throw IllegalStateException("点击 ($x,$y) 失败: ${res.combinedOutput.ifBlank { "exit=${res.exitCode}" }}")
     }
 
+    open suspend fun performAccessibilityClick(x: Int, y: Int): Boolean = a11y.performClick(x, y)
+
     open suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int = 350) {
         val safeDur = durationMs.coerceIn(80, 2000)
         val res = shell.exec("input swipe $x1 $y1 $x2 $y2 $safeDur", 8_000L)

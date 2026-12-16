@@ -3,6 +3,7 @@ package io.github.lkyauto.lynkco.a11y
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
 import io.github.lkyauto.lynkco.rules.UiNode
 import io.github.lkyauto.lynkco.shizuku.AccessibilityBackend
@@ -53,6 +54,42 @@ class LynkCoAccessibilityService : AccessibilityService() {
         val safeDuration = durationMs.coerceIn(80L, 2_000L)
         val stroke = GestureDescription.StrokeDescription(path, 0L, safeDuration)
         return dispatchGestureAwait(GestureDescription.Builder().addStroke(stroke).build(), safeDuration + 3_000L)
+    }
+
+    fun performClickAt(x: Int, y: Int): Boolean {
+        val svc = this
+        for (window in runCatching { svc.windows }.getOrNull().orEmpty()) {
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            val target = findClickableAt(root, x, y) ?: continue
+            return target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+        }
+        return false
+    }
+
+    private fun findClickableAt(
+        node: android.view.accessibility.AccessibilityNodeInfo,
+        x: Int,
+        y: Int
+    ): android.view.accessibility.AccessibilityNodeInfo? {
+        val bounds = Rect()
+        runCatching { node.getBoundsInScreen(bounds) }
+        if (!bounds.contains(x, y)) return null
+
+        var best = node.takeIf { it.isClickable && it.isEnabled }
+        for (i in 0 until runCatching { node.childCount }.getOrDefault(0)) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            val hit = findClickableAt(child, x, y) ?: continue
+            if (best == null || clickableArea(hit) < clickableArea(best)) {
+                best = hit
+            }
+        }
+        return best
+    }
+
+    private fun clickableArea(node: android.view.accessibility.AccessibilityNodeInfo): Long {
+        val bounds = Rect()
+        runCatching { node.getBoundsInScreen(bounds) }
+        return bounds.width().toLong() * bounds.height().toLong()
     }
 
     private suspend fun dispatchGestureAwait(gesture: GestureDescription, timeoutMs: Long): Boolean {
@@ -111,6 +148,11 @@ class LynkCoAccessibilityService : AccessibilityService() {
             override fun performBack(): Boolean {
                 val svc = instance ?: return false
                 return svc.performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+
+            override fun performClick(x: Int, y: Int): Boolean {
+                val svc = instance ?: return false
+                return svc.performClickAt(x, y)
             }
         }
     }

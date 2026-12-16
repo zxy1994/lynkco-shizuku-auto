@@ -40,10 +40,21 @@ class LinkBrowserShareExecutorTest {
         var openedUrl: String? = null
         var returnedToPackage: String? = null
         var tapped: Pair<Int, Int>? = null
+        var accessibilityClickAt: Pair<Int, Int>? = null
+        var accessibilityClickSucceeds = true
+        var foregroundPackage = "com.lynkco.customer"
 
         override suspend fun dumpRoots(): List<UiNode> = roots
         override suspend fun tap(x: Int, y: Int) {
             tapped = x to y
+        }
+
+        override suspend fun getForegroundPackage(roots: List<UiNode>?): String = foregroundPackage
+
+        override suspend fun performAccessibilityClick(x: Int, y: Int): Boolean {
+            accessibilityClickAt = x to y
+            if (accessibilityClickSucceeds) foregroundPackage = "com.android.browser"
+            return accessibilityClickSucceeds
         }
 
         override suspend fun readClipboardSnapshot(): String = snapshots.firstOrNull().orEmpty()
@@ -93,9 +104,37 @@ class LinkBrowserShareExecutorTest {
         val result = executor.execute(clipboardBaseline = "")
 
         assertTrue(result.ok)
-        assertEquals(841 to 2095, device.tapped)
+        assertEquals(841 to 2095, device.accessibilityClickAt)
+        assertNull(device.tapped)
         assertNull(device.openedUrl)
         assertEquals("com.lynkco.customer", device.returnedToPackage)
+    }
+
+    @Test
+    fun previewClickWithoutBrowserForegroundDoesNotReportSuccess() = runTest {
+        val device = FakeDevice(FakeShell()).apply {
+            accessibilityClickSucceeds = false
+            roots = listOf(
+                UiNode(
+                    packageName = "com.xiaomi.aicr",
+                    children = listOf(
+                        UiNode(
+                            text = "在小米浏览器中打开",
+                            packageName = "com.xiaomi.aicr",
+                            bounds = NodeBounds(670, 2070, 1012, 2121)
+                        )
+                    )
+                )
+            )
+        }
+        val executor = LinkBrowserShareExecutor(device, delayFn = {}, pollAttempts = 1)
+        val dumps = mutableListOf<String>()
+
+        val result = executor.execute("") { dumps += it }
+
+        assertFalse(result.ok)
+        assertNull(device.returnedToPackage)
+        assertEquals(listOf("link_browser_clipboard_failed"), dumps)
     }
 
     @Test
