@@ -1,5 +1,6 @@
 package io.github.lkyauto.lynkco.ui
 
+import android.app.TimePickerDialog
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
@@ -12,13 +13,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +42,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.lkyauto.lynkco.state.BarkMethod
 import io.github.lkyauto.lynkco.state.BouncerTrigger
+import io.github.lkyauto.lynkco.state.ScheduleTimes
 import io.github.lkyauto.lynkco.state.ShareMode
 import io.github.lkyauto.lynkco.state.UnlockMode
 
@@ -48,8 +56,7 @@ fun SettingsScreen(
     val cfg = uiState.config
     val oemGuide = remember { OemGuideHelper.guideForManufacturer(Build.MANUFACTURER) }
 
-    var hourStr by remember { mutableStateOf(cfg.scheduleHour.toString().padStart(2, '0')) }
-    var minStr by remember { mutableStateOf(cfg.scheduleMinute.toString().padStart(2, '0')) }
+    var scheduleTimes by remember { mutableStateOf(cfg.effectiveScheduleTimes()) }
     var pinStr by remember { mutableStateOf(cfg.unlockPin) }
     var chatStr by remember { mutableStateOf(cfg.wechatTargetChat) }
     var barkKey by remember { mutableStateOf(cfg.barkKey) }
@@ -59,12 +66,8 @@ fun SettingsScreen(
     var wecomUrl by remember { mutableStateOf(cfg.wecomWebhook) }
 
     fun saveTextInputs(showToast: Boolean = true) {
-        val h = hourStr.toIntOrNull()?.coerceIn(0, 23) ?: cfg.scheduleHour
-        val m = minStr.toIntOrNull()?.coerceIn(0, 59) ?: cfg.scheduleMinute
         viewModel.updateConfig {
             it.copy(
-                scheduleHour = h,
-                scheduleMinute = m,
                 unlockPin = pinStr.filter(Char::isDigit).take(12),
                 wechatTargetChat = chatStr.trim().ifEmpty { "文件传输助手" },
                 barkKey = barkKey.trim(),
@@ -105,28 +108,51 @@ fun SettingsScreen(
                         onCheckedChange = { v -> viewModel.updateConfig { it.copy(scheduleEnabled = v) } }
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = hourStr,
-                        onValueChange = { s -> hourStr = s.filter(Char::isDigit).take(2) },
-                        label = { Text("小时 (0-23)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = minStr,
-                        onValueChange = { s -> minStr = s.filter(Char::isDigit).take(2) },
-                        label = { Text("分钟 (0-59)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
-                    )
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = scheduleTimes.size < ScheduleTimes.MAX_TIMES,
+                    onClick = {
+                        TimePickerDialog(
+                            context,
+                            { _, hour, minute ->
+                                val time = ScheduleTimes.format(hour, minute)
+                                if (time !in scheduleTimes) {
+                                    scheduleTimes = (scheduleTimes + time).sorted()
+                                }
+                            },
+                            6, 30, true
+                        ).show()
+                    }
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Text("添加每日时间（${scheduleTimes.size}/${ScheduleTimes.MAX_TIMES}）")
                 }
-                val parsedH = hourStr.toIntOrNull()
-                val parsedM = minStr.toIntOrNull()
-                val scheduleDirty = (parsedH != null && parsedH != cfg.scheduleHour) ||
-                    (parsedM != null && parsedM != cfg.scheduleMinute)
+                scheduleTimes.forEach { time ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        tonalElevation = 2.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                time,
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            IconButton(
+                                enabled = scheduleTimes.size > 1,
+                                onClick = { scheduleTimes = scheduleTimes - time }
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "删除 $time")
+                            }
+                        }
+                    }
+                }
+                val scheduleDirty = scheduleTimes != cfg.effectiveScheduleTimes()
                 if (scheduleDirty) {
                     Text(
                         "时间已修改，请点击下方「应用定时时间」立即写入系统闹钟",
@@ -137,14 +163,8 @@ fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         modifier = Modifier.weight(1f),
-                        enabled = parsedH in 0..23 && parsedM in 0..59,
-                        onClick = {
-                            if (parsedH != null && parsedM != null) {
-                                hourStr = parsedH.toString().padStart(2, '0')
-                                minStr = parsedM.toString().padStart(2, '0')
-                                viewModel.applyScheduleTime(parsedH, parsedM)
-                            }
-                        }
+                        enabled = scheduleDirty,
+                        onClick = { viewModel.applyScheduleTimes(scheduleTimes) }
                     ) {
                         Text("应用定时时间")
                     }
@@ -153,7 +173,7 @@ fun SettingsScreen(
                     }
                 }
                 Text(
-                    "提示：若今天已执行成功过，定时响铃会自动跳过不亮屏；测试定时前可先点「清今日锁」。",
+                    "多个时间共用同一任务；任一时间成功后其余自动跳过，锁屏跳过不记完成，下个时间继续。",
                     style = MaterialTheme.typography.bodySmall
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {

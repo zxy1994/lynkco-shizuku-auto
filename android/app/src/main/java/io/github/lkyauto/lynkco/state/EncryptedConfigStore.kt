@@ -29,7 +29,12 @@ class EncryptedConfigStore(
             barkKey = decryptField(stored.barkKey),
             feishuWebhook = decryptField(stored.feishuWebhook),
             dingtalkWebhook = decryptField(stored.dingtalkWebhook),
-            wecomWebhook = decryptField(stored.wecomWebhook)
+            wecomWebhook = decryptField(stored.wecomWebhook),
+            scheduleTimes = ScheduleTimes.normalize(
+                stored.scheduleTimes,
+                stored.scheduleHour,
+                stored.scheduleMinute
+            )
         )
         registerSecrets(decrypted)
         return decrypted
@@ -37,13 +42,24 @@ class EncryptedConfigStore(
 
     @Synchronized
     fun save(config: AppConfig) {
-        registerSecrets(config)
-        val encrypted = config.copy(
-            unlockPin = encryptField(config.unlockPin),
-            barkKey = encryptField(config.barkKey),
-            feishuWebhook = encryptField(config.feishuWebhook),
-            dingtalkWebhook = encryptField(config.dingtalkWebhook),
-            wecomWebhook = encryptField(config.wecomWebhook)
+        val normalizedTimes = ScheduleTimes.normalize(
+            config.scheduleTimes,
+            config.scheduleHour,
+            config.scheduleMinute
+        )
+        val firstTime = ScheduleTimes.hourMinute(normalizedTimes.first())
+        val synced = config.copy(
+            scheduleTimes = normalizedTimes,
+            scheduleHour = firstTime.first,
+            scheduleMinute = firstTime.second
+        )
+        registerSecrets(synced)
+        val encrypted = synced.copy(
+            unlockPin = encryptField(synced.unlockPin),
+            barkKey = encryptField(synced.barkKey),
+            feishuWebhook = encryptField(synced.feishuWebhook),
+            dingtalkWebhook = encryptField(synced.dingtalkWebhook),
+            wecomWebhook = encryptField(synced.wecomWebhook)
         )
         val encoded = json.encodeToString(encrypted)
         atomicWriteText(file, encoded)

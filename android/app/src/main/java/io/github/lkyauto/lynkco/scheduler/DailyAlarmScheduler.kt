@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import io.github.lkyauto.lynkco.state.AppConfig
+import io.github.lkyauto.lynkco.state.ScheduleTimes
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -15,6 +16,8 @@ class DailyAlarmScheduler(
 ) {
     private val alarmManager: AlarmManager?
         get() = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+
+    private val registry = context.getSharedPreferences(REGISTRY_PREFS, Context.MODE_PRIVATE)
 
     fun canScheduleExactAlarms(): Boolean {
         val am = alarmManager ?: return false
@@ -31,11 +34,19 @@ class DailyAlarmScheduler(
             return null
         }
         val am = alarmManager ?: return null
+        cancelRegisteredDaily()
+
         val nowZdt = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowMillis), ZoneId.systemDefault())
-        val triggerAt = computeNextTriggerMillis(config.scheduleHour, config.scheduleMinute, nowZdt)
-        val pi = createPendingIntent(REQ_DAILY, isRetry = false)
-        setExactAlarmClock(am, triggerAt, pi)
-        return triggerAt
+        val times = config.effectiveScheduleTimes()
+        val triggers = times.map { time ->
+            val (hour, minute) = ScheduleTimes.hourMinute(time)
+            val triggerAt = computeNextTriggerMillis(hour, minute, nowZdt)
+            val requestCode = REQ_DAILY_BASE + hour * 60 + minute
+            setExactAlarmClock(am, triggerAt, createPendingIntent(requestCode, isRetry = false))
+            triggerAt
+        }
+        registry.edit().putStringSet(KEY_REGISTERED_TIMES, times.toSet()).apply()
+        return triggers.minOrNull()
     }
 
     fun scheduleTransientRetry(config: AppConfig, nowMillis: Long = System.currentTimeMillis()): Long {
@@ -48,9 +59,23 @@ class DailyAlarmScheduler(
     }
 
     fun cancelAll() {
+        cancelRegisteredDaily()
         val am = alarmManager ?: return
-        am.cancel(createPendingIntent(REQ_DAILY, isRetry = false))
         am.cancel(createPendingIntent(REQ_RETRY, isRetry = true))
+    }
+
+    private fun cancelRegisteredDaily() {
+        val am = alarmManager
+        val registered = registry.getStringSet(KEY_REGISTERED_TIMES, emptySet()).orEmpty()
+        if (am != null) {
+            for (time in registered) {
+                val (hour, minute) = ScheduleTimes.hourMinute(time)
+                am.cancel(createPendingIntent(REQ_DAILY_BASE + hour * 60 + minute, isRetry = false))
+            }
+            // Cancel the single daily alarm used by versions before multiple schedule times.
+            am.cancel(createPendingIntent(LEGACY_REQ_DAILY, isRetry = false))
+        }
+        registry.edit().remove(KEY_REGISTERED_TIMES).apply()
     }
 
     private fun setExactAlarmClock(am: AlarmManager, triggerAtMillis: Long, operation: PendingIntent) {
@@ -89,7 +114,10 @@ class DailyAlarmScheduler(
     companion object {
         const val ACTION_DAILY_ALARM = "io.github.lkyauto.lynkco.action.DAILY_ALARM"
         const val EXTRA_IS_RETRY = "extra_is_retry"
-        private const val REQ_DAILY = 7001
+        private const val REGISTRY_PREFS = "daily_alarm_registry"
+        private const val KEY_REGISTERED_TIMES = "registered_times"
+        private const val REQ_DAILY_BASE = 10_000
+        private const val LEGACY_REQ_DAILY = 7001
         private const val REQ_RETRY = 7002
         private const val REQ_SHOW = 7003
 
@@ -106,5 +134,13 @@ class DailyAlarmScheduler(
             }
             return candidate.toInstant().toEpochMilli()
         }
+
+        fun computeNextTrigger(config: AppConfig, now: ZonedDateTime): Long? =
+            config.effectiveScheduleTimes()
+                .map { time ->
+                    val (hour, minute) = ScheduleTimes.hourMinute(time)
+                    computeNextTriggerMillis(hour, minute, now)
+                }
+                .minOrNull()
     }
 }

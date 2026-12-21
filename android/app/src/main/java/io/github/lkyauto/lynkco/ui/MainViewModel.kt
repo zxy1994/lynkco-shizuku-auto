@@ -24,6 +24,7 @@ import io.github.lkyauto.lynkco.shizuku.ShizukuCapabilityProbe
 import io.github.lkyauto.lynkco.state.AppConfig
 import io.github.lkyauto.lynkco.state.DailyDoneCheck
 import io.github.lkyauto.lynkco.state.RunRecord
+import io.github.lkyauto.lynkco.state.ScheduleTimes
 import io.github.lkyauto.lynkco.state.ShareMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -113,13 +114,15 @@ class MainViewModel(
             val screenSize = readPhysicalDisplaySize(ctx)
 
             val nextText = if (cfg.scheduleEnabled) {
-                val trigger = DailyAlarmScheduler.computeNextTriggerMillis(
-                    cfg.scheduleHour,
-                    cfg.scheduleMinute,
-                    ZonedDateTime.now()
-                )
-                val dt = ZonedDateTime.ofInstant(Instant.ofEpochMilli(trigger), ZoneId.systemDefault())
-                dt.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+                val trigger = DailyAlarmScheduler.computeNextTrigger(cfg, ZonedDateTime.now())
+                if (trigger != null) {
+                    val dt = ZonedDateTime.ofInstant(Instant.ofEpochMilli(trigger), ZoneId.systemDefault())
+                    val count = cfg.effectiveScheduleTimes().size
+                    val suffix = if (count > 1) "（每日 $count 个时间）" else ""
+                    dt.format(DateTimeFormatter.ofPattern("MM-dd HH:mm")) + suffix
+                } else {
+                    "未开启定时"
+                }
             } else {
                 "未开启定时"
             }
@@ -454,13 +457,16 @@ class MainViewModel(
     }
 
     fun applyScheduleTime(hour: Int, minute: Int) {
+        applyScheduleTimes(listOf(ScheduleTimes.format(hour, minute)))
+    }
+
+    fun applyScheduleTimes(times: List<String>) {
         viewModelScope.launch(Dispatchers.IO) {
-            val safeH = hour.coerceIn(0, 23)
-            val safeM = minute.coerceIn(0, 59)
+            val normalized = ScheduleTimes.normalize(times, 6, 30)
             var nextDesc = "未开启定时"
             configMutex.withLock {
                 val updated = container.configStore.update {
-                    it.copy(scheduleEnabled = true, scheduleHour = safeH, scheduleMinute = safeM)
+                    it.copy(scheduleEnabled = true, scheduleTimes = normalized)
                 }
                 val triggerAt = container.alarmScheduler.scheduleNextDaily(updated)
                 if (triggerAt != null) {
@@ -471,7 +477,7 @@ class MainViewModel(
                     AutomationForegroundService.syncKeepAlive(container.appContext, true)
                 }
             }
-            setBanner("定时已生效！下次精准唤醒时间：$nextDesc")
+            setBanner("定时已生效！每日 ${normalized.size} 个时间，下次精准唤醒：$nextDesc")
             refreshAll()
         }
     }

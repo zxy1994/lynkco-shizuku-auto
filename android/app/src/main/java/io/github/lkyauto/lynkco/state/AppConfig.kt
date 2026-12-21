@@ -36,6 +36,7 @@ data class AppConfig(
     val scheduleEnabled: Boolean = true,
     val scheduleHour: Int = 6,
     val scheduleMinute: Int = 30,
+    val scheduleTimes: List<String> = emptyList(),
     val keepAliveEnabled: Boolean = false,
     val retryOnceOnTransientError: Boolean = true,
     val retryDelayMinutes: Int = 30,
@@ -63,4 +64,7 @@ data class AppConfig(
     val wecomWebhook: String = "",
     val pendingA11yCleanup: Boolean = false,
     val a11yWasEnabledBeforeRun: Boolean = false
-)
+) {
+    fun effectiveScheduleTimes(): List<String> =
+        ScheduleTimes.normalize(scheduleTimes, scheduleHour, scheduleMinute)
+}

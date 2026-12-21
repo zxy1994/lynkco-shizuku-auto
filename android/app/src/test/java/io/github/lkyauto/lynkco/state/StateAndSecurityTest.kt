@@ -53,7 +53,8 @@ class StateAndSecurityTest {
             feishuWebhook = "https://open.feishu.cn/open-apis/bot/v2/hook/secret-feishu-123",
             dingtalkWebhook = "https://oapi.dingtalk.com/robot/send?access_token=dingsecret888",
             wecomWebhook = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wecomsecret777",
-            shareMode = ShareMode.LINK_BROWSER
+            shareMode = ShareMode.LINK_BROWSER,
+            scheduleTimes = listOf("06:30")
         )
 
         store.save(original)
@@ -115,6 +116,21 @@ class StateAndSecurityTest {
         assertEquals("signed", merged.signStatus)
         assertEquals("shared", merged.shareStatus)
         assertTrue(merged.done)
+    }
+
+    @Test
+    fun scheduleTimesMigrateLegacyConfigAndSyncLegacyFieldsOnSave() {
+        val legacyFile = File(tempFolder.root, "legacy_schedule.json")
+        legacyFile.writeText("""{"scheduleHour":7,"scheduleMinute":45}""", Charsets.UTF_8)
+        val legacyStore = EncryptedConfigStore(legacyFile, fakeCipher)
+        assertEquals(listOf("07:45"), legacyStore.load().scheduleTimes)
+
+        val store = EncryptedConfigStore(File(tempFolder.root, "multi_schedule.json"), fakeCipher)
+        store.save(AppConfig(scheduleTimes = listOf("18:30", "06:30")))
+        val loaded = store.load()
+        assertEquals(listOf("06:30", "18:30"), loaded.scheduleTimes)
+        assertEquals(6, loaded.scheduleHour)
+        assertEquals(30, loaded.scheduleMinute)
     }
 
     @Test

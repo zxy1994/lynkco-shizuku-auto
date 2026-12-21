@@ -43,6 +43,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.lkyauto.lynkco.shizuku.ShizukuBridge
 import io.github.lkyauto.lynkco.state.BouncerTrigger
+import io.github.lkyauto.lynkco.state.ScheduleTimes
 import io.github.lkyauto.lynkco.state.ShareMode
 import io.github.lkyauto.lynkco.state.UnlockMode
 
@@ -232,6 +233,7 @@ fun OnboardingFlow(
                         it.copy(
                             scheduleHour = h,
                             scheduleMinute = m,
+                            scheduleTimes = listOf(ScheduleTimes.format(h, m)),
                             unlockPin = pinInput.filter(Char::isDigit).take(12),
                             pinCircuitBreakerTripped = false,
                             wechatTargetChat = targetChat.trim().ifEmpty { "文件传输助手" },

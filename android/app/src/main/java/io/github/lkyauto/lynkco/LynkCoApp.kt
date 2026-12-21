@@ -52,13 +52,15 @@ class LynkCoApp : Application() {
         AutomationServiceHooks.getKeepAliveStatus = {
             val cfg = c.configStore.load()
             val summary = if (cfg.scheduleEnabled) {
-                val triggerAt = DailyAlarmScheduler.computeNextTriggerMillis(
-                    cfg.scheduleHour,
-                    cfg.scheduleMinute,
-                    ZonedDateTime.now()
-                )
-                val dt = ZonedDateTime.ofInstant(Instant.ofEpochMilli(triggerAt), ZoneId.systemDefault())
-                "下次定时：${dt.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))}（防杀后台已开启）"
+                val triggerAt = DailyAlarmScheduler.computeNextTrigger(cfg, ZonedDateTime.now())
+                if (triggerAt != null) {
+                    val dt = ZonedDateTime.ofInstant(Instant.ofEpochMilli(triggerAt), ZoneId.systemDefault())
+                    val count = cfg.effectiveScheduleTimes().size
+                    val suffix = if (count > 1) "（每日 $count 个时间，防杀后台已开启）" else "（防杀后台已开启）"
+                    "下次定时：${dt.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))}$suffix"
+                } else {
+                    "每日定时未开启（仅保持后台常驻）"
+                }
             } else {
                 "每日定时未开启（仅保持后台常驻）"
             }

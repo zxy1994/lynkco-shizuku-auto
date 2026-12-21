@@ -572,6 +572,49 @@ class DailyWorkflowEngineTest {
     }
 
     @Test
+    fun computeNextTriggerPicksEarliestOfMultipleDailyTimes() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val now = ZonedDateTime.of(2026, 12, 13, 13, 0, 0, 0, zone)
+        val config = AppConfig(scheduleTimes = listOf("06:30", "12:00", "18:30"))
+
+        val next = DailyAlarmScheduler.computeNextTrigger(config, now)
+        val expected = ZonedDateTime.of(2026, 12, 13, 18, 30, 0, 0, zone).toInstant().toEpochMilli()
+        assertEquals(expected, next)
+
+        val afterAll = ZonedDateTime.of(2026, 12, 13, 19, 0, 0, 0, zone)
+        val nextDay = DailyAlarmScheduler.computeNextTrigger(config, afterAll)
+        val expectedNextDay = ZonedDateTime.of(2026, 12, 14, 6, 30, 0, 0, zone).toInstant().toEpochMilli()
+        assertEquals(expectedNextDay, nextDay)
+    }
+
+    @Test
+    fun lockedFirstAlarmDoesNotBlockCatchUpOnNextAlarm() = runTest {
+        val shell = FakeShell(shizukuAlive = true)
+        val a11y = FakeA11y()
+        val device = ScriptedWorkflowDevice(
+            shell, a11y,
+            lockStatus = LockStatus(false, true, "screen_off")
+        )
+        val notices = mutableListOf<Pair<String, NotifyPriority>>()
+        val (engine, doneStore, _) = buildEngine(
+            shell, a11y, device,
+            AppConfig(shareMode = ShareMode.SIGN_ONLY, unlockMode = UnlockMode.ABORT),
+            notices
+        )
+        val today = LocalDate.of(2026, 12, 13)
+
+        val first = engine.run()
+        assertEquals("failed", first.status)
+        assertTrue(first.error.contains("锁屏"))
+        assertFalse(doneStore.isDoneToday(today, requireShare = false).done)
+
+        device.lockStatus = LockStatus(true, false, "unlocked")
+        val second = engine.run()
+        assertEquals("Expected catch-up success, error=${second.error}", "success", second.status)
+        assertTrue(doneStore.isDoneToday(today, requireShare = false).done)
+    }
+
+    @Test
     fun slowH5AlreadySignedAndSignGuideRegexAndDay2PostPageRecoveryAndRealMetrics() = runTest {
         val shell = FakeShell(shizukuAlive = true)
         val a11y = FakeA11y()
