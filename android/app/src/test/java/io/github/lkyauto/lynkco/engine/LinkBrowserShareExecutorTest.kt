@@ -42,6 +42,7 @@ class LinkBrowserShareExecutorTest {
         var tapped: Pair<Int, Int>? = null
         var accessibilityClickAt: Pair<Int, Int>? = null
         var accessibilityClickSucceeds = true
+        var browserOpenSucceeds = true
         var foregroundPackage = "com.lynkco.customer"
 
         override suspend fun dumpRoots(): List<UiNode> = roots
@@ -60,6 +61,7 @@ class LinkBrowserShareExecutorTest {
         override suspend fun readClipboardSnapshot(): String = snapshots.firstOrNull().orEmpty()
         override suspend fun openUrlInBrowser(url: String) {
             openedUrl = url
+            if (browserOpenSucceeds) foregroundPackage = "com.android.browser"
         }
 
         override suspend fun startApp(packageName: String) {
@@ -108,6 +110,64 @@ class LinkBrowserShareExecutorTest {
         assertNull(device.tapped)
         assertNull(device.openedUrl)
         assertEquals("com.lynkco.customer", device.returnedToPackage)
+    }
+
+    @Test
+    fun opensFullUrlFromMiuiContentExtensionPreview() = runTest {
+        val url = "https://app.lynkco.com/app-h5/dist/web/pages/exploration/article/index.html?id=2131284035333402624&isShare=abc&shareCode=def"
+        val device = FakeDevice(FakeShell()).apply {
+            roots = listOf(
+                UiNode(
+                    packageName = "com.miui.contentextension",
+                    children = listOf(
+                        UiNode(
+                            text = url,
+                            packageName = "com.miui.contentextension",
+                            bounds = NodeBounds(727, 766, 1019, 810)
+                        ),
+                        UiNode(
+                            text = "打开链接",
+                            packageName = "com.miui.contentextension",
+                            bounds = NodeBounds(727, 813, 847, 857)
+                        )
+                    )
+                )
+            )
+        }
+        val executor = LinkBrowserShareExecutor(device, delayFn = {}, pollAttempts = 1)
+
+        val result = executor.execute(clipboardBaseline = "")
+
+        assertTrue(result.ok)
+        assertEquals(url, device.openedUrl)
+        assertNull(device.accessibilityClickAt)
+        assertNull(device.tapped)
+        assertEquals("com.lynkco.customer", device.returnedToPackage)
+    }
+
+    @Test
+    fun opensMiuiPreviewByClickWhenUrlIsNotExposed() = runTest {
+        val device = FakeDevice(FakeShell()).apply {
+            roots = listOf(
+                UiNode(
+                    packageName = "com.miui.contentextension",
+                    children = listOf(
+                        UiNode(
+                            text = "打开链接",
+                            packageName = "com.miui.contentextension",
+                            bounds = NodeBounds(727, 813, 847, 857)
+                        )
+                    )
+                )
+            )
+        }
+        val executor = LinkBrowserShareExecutor(device, delayFn = {}, pollAttempts = 1)
+
+        val result = executor.execute(clipboardBaseline = "")
+
+        assertTrue(result.ok)
+        assertEquals(787 to 835, device.accessibilityClickAt)
+        assertNull(device.openedUrl)
     }
 
     @Test

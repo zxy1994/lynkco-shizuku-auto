@@ -2,6 +2,7 @@ package io.github.lkyauto.lynkco.engine
 
 import io.github.lkyauto.lynkco.rules.SelectorEngine
 import io.github.lkyauto.lynkco.rules.SelectorRule
+import io.github.lkyauto.lynkco.rules.UiNode
 import java.net.URI
 
 /** Result of opening a freshly copied Lynk & Co share URL in the system browser. */
@@ -30,7 +31,7 @@ class LinkBrowserShareExecutor(
             device.startApp(LYNKCO_PACKAGE)
             return LinkBrowserShareOutcome(
                 ok = true,
-                detail = "已点击系统链接预览并确认浏览器进入前台，等待页面加载后返回"
+                detail = "已通过系统链接预览打开浏览器并确认前台，等待页面加载后返回"
             )
         }
 
@@ -80,6 +81,12 @@ class LinkBrowserShareExecutor(
     private suspend fun tryOpenViaSystemPreview(): Boolean {
         for (attempt in 0 until 3) {
             val roots = runCatching { device.dumpRoots() }.getOrDefault(emptyList())
+            val previewUrl = findLynkCoUrlInNodes(roots)
+            if (previewUrl != null) {
+                val opened = runCatching { device.openUrlInBrowser(previewUrl) }.isSuccess
+                if (opened && awaitBrowserForeground()) return true
+            }
+
             val hit = openLinkRules.asSequence()
                 .mapNotNull { SelectorEngine.matchRule(roots, it) }
                 .firstOrNull { it.node.packageName != LYNKCO_PACKAGE }
@@ -98,6 +105,17 @@ class LinkBrowserShareExecutor(
         return false
     }
 
+    private fun findLynkCoUrlInNodes(nodes: List<UiNode>): String? {
+        for (node in nodes) {
+            if (node.packageName != LYNKCO_PACKAGE) {
+                extractLynkCoShareUrl(node.text)?.let { return it }
+                extractLynkCoShareUrl(node.contentDesc)?.let { return it }
+            }
+            findLynkCoUrlInNodes(node.children)?.let { return it }
+        }
+        return null
+    }
+
     private suspend fun awaitBrowserForeground(): Boolean {
         for (attempt in 0 until 8) {
             val pkg = runCatching { device.getForegroundPackage() }.getOrDefault("")
@@ -113,12 +131,18 @@ class LinkBrowserShareExecutor(
             LYNKCO_PACKAGE,
             "io.github.lkyauto.lynkco",
             "com.android.systemui",
-            "com.xiaomi.aicr"
+            "com.xiaomi.aicr",
+            "com.miui.contentextension"
         )
         private val DEFAULT_OPEN_LINK_RULES = listOf(
             SelectorRule(name = "open_in_any_browser", textRegex = "^在.+浏览器中打开$"),
             SelectorRule(name = "open_link_systemui", text = "打开链接", requiredPackage = "com.android.systemui"),
-            SelectorRule(name = "open_link_xiaomi", text = "打开链接", requiredPackage = "com.xiaomi.aicr")
+            SelectorRule(name = "open_link_xiaomi", text = "打开链接", requiredPackage = "com.xiaomi.aicr"),
+            SelectorRule(
+                name = "open_link_miui_contentextension",
+                text = "打开链接",
+                requiredPackage = "com.miui.contentextension"
+            )
         )
         private val URL_REGEX = Regex("""https://[^\s"'<>\\]+""")
         private val ALLOWED_DOMAINS = listOf("lynkco.com", "lynkco.cn")
